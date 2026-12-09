@@ -1,0 +1,93 @@
+name: Build VSTEP B1 iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify index.html and prepare www folder
+        run: |
+          if [ ! -f "index.html" ]; then
+            echo "ERROR: Khong tim thay file index.html o thu muc goc!"
+            exit 1
+          fi
+          if ! grep -q "</html>" index.html; then
+            echo "ERROR: File index.html bi cat cut, thieu the dong </html>!"
+            exit 1
+          fi
+          mkdir -p www
+          cp index.html www/index.html
+          ls -lh www/index.html
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Initialize Capacitor (Pinned v6)
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/ios@6
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.vstep.b1master",
+            "appName": "VSTEP B1",
+            "webDir": "www",
+            "ios": {
+              "contentInset": "never"
+            }
+          }
+          EOF
+
+      - name: Add iOS platform and sync web assets
+        run: |
+          npx cap add ios || true
+          if [ ! -f "ios/App/Podfile" ]; then
+            echo "ERROR: Khong tao duoc du an iOS!"
+            exit 1
+          fi
+          sed -i '' "s/platform :ios, '.*'/platform :ios, '14.0'/g" ios/App/Podfile
+          cd ios/App
+          pod install --repo-update
+          cd ../..
+          npx cap copy ios
+          if ! grep -q "</html>" ios/App/App/public/index.html; then
+            echo "ERROR: index.html chua duoc chep vao iOS public!"
+            exit 1
+          fi
+          ls -lh ios/App/App/public/index.html
+
+      - name: Build Unsigned iOS App
+        run: |
+          xcodebuild \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            IPHONEOS_DEPLOYMENT_TARGET=14.0 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -r VSTEP-B1-Unsigned.ipa Payload
+          ls -lh VSTEP-B1-Unsigned.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VSTEP-B1-Unsigned-IPA
+          path: VSTEP-B1-Unsigned.ipa
